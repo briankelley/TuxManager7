@@ -1,0 +1,17 @@
+[Unit]
+Description=Run the TuxManager7 integration checks in a disposable guest
+ConditionVirtualization=kvm
+After=systemd-logind.service dbus.service network.target
+Requires=dev-sr0.device
+After=dev-sr0.device
+
+[Service]
+Type=oneshot
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+ExecStart=/bin/bash -c 'mount -o ro /dev/sr0 /mnt && bash /mnt/test.sh'
+ExecStopPost=/bin/systemctl --no-block poweroff
+TimeoutStartSec=900
+[Install]
+WantedBy=multi-user.target

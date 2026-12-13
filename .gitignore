@@ -34,6 +34,7 @@ release/
 # Binary output
 SystemInfo
 src/tux-manager
+src/taskmgr
 
 # Debian packaging build artifacts
 debian/.debhelper/
@@ -43,6 +44,8 @@ debian/debhelper-build-stamp
 debian/files
 debian/*.substvars
 debian/tux-manager/
+debian/tuxmanager7/
+debian/tuxmanager7-dbgsym/
 debian/tux-manager-dbgsym/
 debian/*.debhelper.log
 debian/*.build

@@ -2,22 +2,13 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
-QMAKE ?= $(shell (command -v qmake6 >/dev/null 2>&1 && echo qmake6) || (command -v qmake >/dev/null 2>&1 && echo qmake))
-
 %:
-	dh $@
+	dh $@ --buildsystem=makefile --builddirectory=debian/build
 
+# Debian 12's debhelper has no qmake6 build system.
 override_dh_auto_configure:
 	mkdir -p debian/build
-	if [ -z "$(QMAKE)" ]; then echo "Error: qmake not found in PATH" >&2; exit 1; fi
-	cd debian/build && $(QMAKE) ../../src/
-
-override_dh_auto_build:
-	$(MAKE) -C debian/build -j$(shell nproc)
+	cd debian/build && qmake6 ../../src/TuxManager.pro
 
 override_dh_auto_install:
-	:
-
-override_dh_clean:
-	rm -rf debian/build
-	dh_clean
+	cp src/tux_manager_icon.svg debian/build/taskmgr.svg

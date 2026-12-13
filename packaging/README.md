@@ -20,12 +20,10 @@ This directory contains Linux packaging scripts for Tux Manager.
 Required build tools/packages:
 
 ```bash
-sudo apt-get install build-essential debhelper dpkg-dev pkg-config qt6-base-dev qt6-l10n-tools
+sudo apt-get install build-essential debhelper dpkg-dev pkg-config qmake6 qt6-base-dev qt6-l10n-tools libxcb1-dev libgl-dev
 ```
 
-Notes:
-- On distributions without Qt6, install `qtbase5-dev qttools5-dev-tools` instead.
-- The script prefers `qmake6` when both Qt versions are installed.
+TuxManager7 requires Qt 6. The package installs the taskmgr executable.
 
 ### Fedora/RHEL family
 
@@ -79,7 +77,7 @@ Required tools/packages:
 Download released appimages from all 3, put them into some directory and create symlinks with bare names, then add this folder to PATH variable
 
 ```bash
-sudo apt-get install build-essential pkg-config qt6-base-dev qt6-l10n-tools
+sudo apt-get install build-essential pkg-config qmake6 qt6-base-dev qt6-l10n-tools libxcb1-dev libgl-dev
 linuxdeploy --version
 linuxdeploy-plugin-qt --help
 linuxdeploy-plugin-appimage --help
@@ -122,8 +120,7 @@ Optional:
 ```
 
 Output (in `packaging/output/`):
-- `tux-manager_<version>_<arch>.deb`
-- optionally `tux-manager-dbgsym_<version>_<arch>.deb`
+- `tuxmanager7_<version>_<arch>.deb`
 
 ### Build RPM
 
@@ -232,7 +229,7 @@ Manual publish guardrails:
 ### Debian/Ubuntu
 
 ```bash
-sudo dpkg -i packaging/output/tux-manager_*.deb
+sudo dpkg -i packaging/output/tuxmanager7_*.deb
 sudo apt-get install -f
 ```
 

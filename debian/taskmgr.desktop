@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TuxManager7
+GenericName=Task Manager
+Comment=Manage applications, processes and system resources
+Exec=taskmgr
+Icon=taskmgr
+Keywords=task;manager;process;cpu;memory;
+Categories=System;Monitor;
+Terminal=false

@@ -1,20 +1,20 @@
-Source: tux-manager
+Source: tuxmanager7
 Section: utils
 Priority: optional
-Maintainer: Petr Bena <petr@bena.rocks>
-Build-Depends: debhelper-compat (= 12),
- pkg-config,
- qt6-base-dev | qtbase5-dev,
- qt6-l10n-tools | qttools5-dev-tools
+Maintainer: Brian Kelley <briankelley@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+ pkg-config, qmake6, qt6-base-dev, qt6-base-dev-tools,
+ qt6-l10n-tools, libgl-dev, libxcb1-dev
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
+Homepage: https://github.com/briankelley/TuxManager7
 
-Package: tux-manager
+Package: tuxmanager7
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: qt6-translations-l10n | qttranslations5-l10n
-Description: Tux Manager - Linux system monitor inspired by Windows Task Manager
- Tux Manager is a C++/Qt system monitor with tabs for processes,
- performance, users and services.
- .
- This package provides the main GUI application.
+Depends: ${shlibs:Depends}, ${misc:Depends}, qt6-qpa-plugins
+Recommends: libqt6svg6
+Suggests: gdb
+Description: Classic six-tab task manager for Linux
+ Monitor applications, processes, services, performance, networking and
+ user sessions. Control desktop windows on X11 and KDE Plasma, adjust
+ process priorities and CPU affinity, and manage systemd services.

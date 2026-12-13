@@ -1,3 +1,10 @@
+tuxmanager7 (1.1.0+win7.1) unstable; urgency=medium
+
+  * Package the Qt 6 taskmgr executable, X11 support and desktop launcher
+    separately from Tux Manager.
+
+ -- Brian Kelley <briankelley@users.noreply.github.com>  Sun, 13 Dec 2026 09:00:00 -0700
+
 tux-manager (1.1.0) unstable; urgency=medium
 
   * Add application icons and improve process names, layout and filtering
