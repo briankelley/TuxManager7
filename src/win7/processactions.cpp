@@ -23,6 +23,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -33,15 +34,20 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <memory>
 #include <sched.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 using namespace Win7;
@@ -68,6 +74,15 @@ namespace
         return f.size() > 19 ? f.at(19).toULongLong() : 0;
     }
 
+    bool validTarget(QWidget *parent, pid_t pid, quint64 started)
+    {
+        if (pid > 1 && pid != ::getpid() && started && startTime(pid) == started)
+            return true;
+        QMessageBox::warning(parent, ProcessActions::tr("Windows Task Manager"),
+                             ProcessActions::tr("The selected process is protected or is no longer running."));
+        return false;
+    }
+
     QList<pid_t> threadsOf(pid_t pid)
     {
         QList<pid_t> tids;
@@ -85,9 +100,9 @@ namespace
     }
 
     //! The process and everything below it, children first.
-    QList<pid_t> treeOf(pid_t root)
+    QList<OS::Process::Identity> treeOf(pid_t root, quint64 started)
     {
-        QHash<pid_t, QList<pid_t>> children;
+        QHash<pid_t, QList<OS::Process::Identity>> children;
         const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString &e : entries)
         {
@@ -96,44 +111,58 @@ namespace
             if (!ok)
                 continue;
             const QList<QByteArray> f = statFields(pid);
-            if (f.size() > 1)
-                children[f.at(1).toInt()].append(pid);
+            if (f.size() > 19)
+                children[f.at(1).toInt()].append({pid, f.at(19).toULongLong()});
         }
-        QList<pid_t> order;
-        const auto walk = [&](const auto &self, pid_t pid) -> void
-        {
-            for (pid_t child : children.value(pid))
-                self(self, child);
-            order << pid;
-        };
-        walk(walk, root);
+        QList<OS::Process::Identity> order { {root, started} };
+        for (int i = 0; i < order.size(); ++i)
+            order.append(children.take(order.at(i).PID));
+        std::reverse(order.begin(), order.end());
         return order;
     }
 
-    //! SIGTERM now, SIGKILL in three seconds for whatever is still running.
-    //! Returns false when permission was denied for any of them.
-    bool terminate(const QList<pid_t> &pids)
+    // Resolve the complete selection before sending signals. Holding pidfds
+    // through the grace period makes delayed escalation safe across PID reuse.
+    bool terminate(const QList<OS::Process::Identity> &targets)
     {
-        bool denied = false;
-        QList<QPair<pid_t, quint64>> sent;
-        for (pid_t pid : pids)
+        QList<QDBusUnixFileDescriptor> handles;
+        for (const auto &target : targets)
         {
-            const quint64 started = startTime(pid);
-            if (::kill(pid, SIGTERM) == 0)
-                sent.append(qMakePair(pid, started));
-            else if (errno == EPERM)
-                denied = true;
+            if (target.PID <= 1 || target.PID == ::getpid())
+                return false;
+            const int fd = ::syscall(SYS_pidfd_open, target.PID, 0);
+            if (fd < 0)
+            {
+                if (errno == ESRCH)
+                    continue;
+                return false;
+            }
+            QDBusUnixFileDescriptor handle;
+            handle.giveFileDescriptor(fd);
+            if (!target.StartTimeTicks || startTime(target.PID) != target.StartTimeTicks)
+                return false;
+            if (::syscall(SYS_pidfd_send_signal, fd, 0, nullptr, 0) != 0 && errno != ESRCH)
+                return false;
+            handles.append(handle);
+        }
+        bool ok = true;
+        QList<QDBusUnixFileDescriptor> sent;
+        for (const auto &handle : handles)
+        {
+            if (::syscall(SYS_pidfd_send_signal, handle.fileDescriptor(), SIGTERM, nullptr, 0) == 0)
+                sent.append(handle);
+            else if (errno != ESRCH)
+                ok = false;
         }
         if (!sent.isEmpty())
         {
             QTimer::singleShot(3000, qApp, [sent]()
             {
-                for (const auto &p : sent)
-                    if (p.second != 0 && startTime(p.first) == p.second)
-                        ::kill(p.first, SIGKILL);
+                for (const auto &handle : sent)
+                    ::syscall(SYS_pidfd_send_signal, handle.fileDescriptor(), SIGKILL, nullptr, 0);
             });
         }
-        return !denied;
+        return ok;
     }
 
     bool confirm(QWidget *parent, const QString &instruction, const QString &content, const QString &action)
@@ -141,6 +170,7 @@ namespace
         QMessageBox box(parent);
         box.setWindowTitle(ProcessActions::tr("Windows Task Manager"));
         box.setIcon(QMessageBox::NoIcon);
+        box.setTextFormat(Qt::PlainText);
         box.setText(instruction);
         box.setInformativeText(content);
         QPushButton *accept = box.addButton(action, QMessageBox::AcceptRole);
@@ -153,7 +183,10 @@ namespace
 
 bool ProcessActions::EndTask(QWidget *parent, const QList<pid_t> &pids)
 {
-    if (terminate(pids))
+    QList<OS::Process::Identity> targets;
+    for (pid_t pid : pids)
+        targets.append({pid, startTime(pid)});
+    if (terminate(targets))
         return true;
     accessDenied(parent, tr("Unable to Terminate Process"));
     return false;
@@ -164,47 +197,72 @@ void ProcessActions::accessDenied(QWidget *parent, const QString &title)
     QMessageBox::warning(parent, title, tr("The operation could not be completed.") + QStringLiteral("\n\n") + tr("Access is denied."));
 }
 
-bool ProcessActions::EndProcess(QWidget *parent, pid_t pid, const QString &name)
+bool ProcessActions::EndProcess(QWidget *parent, pid_t pid, const QString &name, quint64 started)
 {
+    if (!started)
+        started = startTime(pid);
     if (!confirm(parent, tr("Do you want to end %1?").arg(name),
                  tr("If an open program is associated with this process, it will close and you will lose any unsaved data. "
                     "If you end a system process, it might result in system instability. Are you sure you want to continue?"),
                  tr("End process")))
         return false;
-    if (!terminate({ pid }))
+    if (!validTarget(parent, pid, started))
+        return false;
+    if (!terminate({ {pid, started} }))
+    {
         accessDenied(parent, tr("Unable to Terminate Process"));
+        return false;
+    }
     return true;
 }
 
-bool ProcessActions::EndProcessTree(QWidget *parent, pid_t pid, const QString &name)
+bool ProcessActions::EndProcessTree(QWidget *parent, pid_t pid, const QString &name, quint64 started)
 {
+    if (!started)
+        started = startTime(pid);
     if (!confirm(parent, tr("Do you want to end the process tree of %1?").arg(name),
                  tr("If open programs or processes are associated with this process tree, they will close and you will lose any "
                     "unsaved data. If you end a system process, it might result in system instability. Are you sure you want to continue?"),
                  tr("End process tree")))
         return false;
-    if (!terminate(treeOf(pid)))
+    if (!validTarget(parent, pid, started))
+        return false;
+    if (!terminate(treeOf(pid, started)))
+    {
         accessDenied(parent, tr("Unable to Terminate Process"));
+        return false;
+    }
     return true;
 }
 
-void ProcessActions::SetPriority(QWidget *parent, pid_t pid, OS::Process::Win7Priority priority)
+void ProcessActions::SetPriority(QWidget *parent, pid_t pid, OS::Process::Win7Priority priority, quint64 started)
 {
+    if (!validTarget(parent, pid, started ? started : startTime(pid)))
+        return;
     // Nice values belong to threads on Linux, so set every thread
     const int nice = OS::Process::Win7NiceFor(priority);
     bool denied = false;
     for (pid_t tid : threadsOf(pid))
     {
-        if (::setpriority(PRIO_PROCESS, static_cast<id_t>(tid), nice) != 0 && (errno == EPERM || errno == EACCES))
+        if (::setpriority(PRIO_PROCESS, static_cast<id_t>(tid), nice) != 0 && errno != ESRCH)
             denied = true;
     }
     if (denied)
         accessDenied(parent, tr("Unable to Change Priority"));
 }
 
-void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name)
+void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name, quint64 started)
 {
+    if (!started)
+        started = startTime(pid);
     const int cpus = qMax(1, static_cast<int>(::sysconf(_SC_NPROCESSORS_CONF)));
+    if (cpus > CPU_SETSIZE)
+    {
+        QMessageBox::warning(parent, tr("Processor Affinity"), tr("This system exceeds the supported CPU count."));
+        return;
+    }
+    if (!validTarget(parent, pid, started))
+        return;
     cpu_set_t current;
     CPU_ZERO(&current);
     if (::sched_getaffinity(pid, sizeof(current), &current) != 0)
@@ -218,6 +276,7 @@ void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name
     auto *layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(11, 11, 11, 11);
     auto *label = new QLabel(tr("Which processors are allowed to run %1?").arg(QStringLiteral("“%1”").arg(name)), &dialog);
+    label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     layout->addWidget(label);
     auto *list = new QListWidget(&dialog);
@@ -269,7 +328,7 @@ void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     dialog.resize(280, 320);
-    if (dialog.exec() != QDialog::Accepted)
+    if (dialog.exec() != QDialog::Accepted || !validTarget(parent, pid, started))
         return;
 
     cpu_set_t wanted;
@@ -279,10 +338,69 @@ void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name
             CPU_SET(i - 1, &wanted);
     bool denied = false;
     for (pid_t tid : threadsOf(pid))
-        if (::sched_setaffinity(tid, sizeof(wanted), &wanted) != 0 && (errno == EPERM || errno == EACCES))
+        if (::sched_setaffinity(tid, sizeof(wanted), &wanted) != 0 && errno != ESRCH)
             denied = true;
     if (denied)
-        accessDenied(parent, tr("Unable to Access or Set Process Affinity"));
+        QMessageBox::warning(parent, tr("Processor Affinity"),
+                             tr("Unable to set affinity. Check permissions and the CPUs allowed by the system."));
+}
+
+void ProcessActions::Debug(QWidget *parent, pid_t pid, quint64 started)
+{
+    if (!confirm(parent, tr("Debug process %1?").arg(pid),
+                 tr("Attaching the debugger pauses the process. Use detach to resume it."), tr("Debug"))
+        || !validTarget(parent, pid, started))
+        return;
+    if (!QFileInfo(QStringLiteral("/usr/bin/gdb")).isExecutable()
+        || !QProcess::startDetached(QStringLiteral("/usr/bin/x-terminal-emulator"),
+                                    { "-e", "/usr/bin/gdb", "-nx", "-iex", "set auto-load off",
+                                      "-iex", "set debuginfod enabled off", "-p", QString::number(pid) }))
+        QMessageBox::warning(parent, tr("Debug"), tr("Install GDB and a terminal emulator to debug a process."));
+}
+
+void ProcessActions::CreateDump(QWidget *parent, pid_t pid, quint64 started)
+{
+    if (!started)
+        started = startTime(pid);
+    if (!confirm(parent, tr("Create a dump file for process %1?").arg(pid),
+                 tr("This pauses the process briefly. The file may contain private data and can be very large."),
+                 tr("Create Dump File")) || !validTarget(parent, pid, started))
+        return;
+
+    auto dir = std::make_shared<QTemporaryDir>(QDir::tempPath() + QStringLiteral("/taskmgr-XXXXXX"));
+    if (!dir->isValid() || !QFileInfo(QStringLiteral("/usr/bin/gdb")).isExecutable())
+    {
+        QMessageBox::warning(parent, tr("Create Dump File"), tr("Check the temporary directory and install GDB."));
+        return;
+    }
+    auto *debugger = new QProcess(parent);
+    debugger->setStandardOutputFile(QProcess::nullDevice());
+    debugger->setStandardErrorFile(QProcess::nullDevice());
+    debugger->setWorkingDirectory(dir->path());
+    QObject::connect(debugger, &QProcess::errorOccurred, debugger, [parent, debugger](QProcess::ProcessError error)
+    {
+        if (error == QProcess::FailedToStart)
+        {
+            debugger->deleteLater();
+            QMessageBox::warning(parent, tr("Create Dump File"), tr("Unable to start GDB."));
+        }
+    });
+    QObject::connect(debugger, &QProcess::finished, debugger, [parent, dir, debugger](int code, QProcess::ExitStatus status)
+    {
+        debugger->deleteLater();
+        const QString file = dir->filePath(QStringLiteral("core"));
+        if (status != QProcess::NormalExit || code != 0 || QFileInfo(file).size() <= 0)
+        {
+            QMessageBox::warning(parent, tr("Create Dump File"),
+                                 tr("Dump failed. Check available space and permission to trace the process."));
+            return;
+        }
+        dir->setAutoRemove(false);
+        QMessageBox::information(parent, tr("Create Dump File"), tr("The file has been created in:\n%1").arg(file));
+    });
+    debugger->start(QStringLiteral("/usr/bin/gdb"), { "-nx", "-batch", "-iex", "set auto-load off",
+                    "-iex", "set debuginfod enabled off", "-p", QString::number(pid),
+                    "-ex", "generate-core-file core", "-ex", "detach" });
 }
 
 void ProcessActions::OpenFileLocation(pid_t pid)

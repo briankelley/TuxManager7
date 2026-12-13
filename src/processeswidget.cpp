@@ -711,6 +711,7 @@ void ProcessesWidget::FillProcessMenu(QMenu *menu)
     const OS::Process proc = any ? selected.first() : OS::Process();
     const pid_t pid = proc.PID;
     const QString name = proc.Name;
+    const quint64 started = proc.StartTimeTicks;
 
     // Windows 7 order: Open File Location, End Process, End Process Tree,
     // Set Priority, Set Affinity..., Properties, Go to Service(s)
@@ -719,15 +720,23 @@ void ProcessesWidget::FillProcessMenu(QMenu *menu)
                     + QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C).toString(QKeySequence::NativeText),
                     this, &ProcessesWidget::copySelectedPidsToClipboard)->setEnabled(any);
     menu->addSeparator();
-    menu->addAction(tr("&End Process"), this, [this, pid, name]()
+    menu->addAction(tr("&End Process"), this, [this, pid, name, started]()
     {
-        if (Win7::ProcessActions::EndProcess(this, pid, name))
+        if (Win7::ProcessActions::EndProcess(this, pid, name, started))
             QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
     })->setEnabled(any);
-    menu->addAction(tr("End Process &Tree"), this, [this, pid, name]()
+    menu->addAction(tr("End Process &Tree"), this, [this, pid, name, started]()
     {
-        if (Win7::ProcessActions::EndProcessTree(this, pid, name))
+        if (Win7::ProcessActions::EndProcessTree(this, pid, name, started))
             QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+    })->setEnabled(any);
+    menu->addAction(tr("&Debug"), this, [this, pid, started]()
+    {
+        Win7::ProcessActions::Debug(this, pid, started);
+    })->setEnabled(any);
+    menu->addAction(tr("Create Dump &File"), this, [this, pid, started]()
+    {
+        Win7::ProcessActions::CreateDump(this, pid, started);
     })->setEnabled(any);
     menu->addSeparator();
 
@@ -752,14 +761,14 @@ void ProcessesWidget::FillProcessMenu(QMenu *menu)
             a->setChecked(p.value == current);
             group->addAction(a);
             const OS::Process::Win7Priority value = p.value;
-            connect(a, &QAction::triggered, this, [this, pid, value]()
+            connect(a, &QAction::triggered, this, [this, pid, value, started]()
             {
-                Win7::ProcessActions::SetPriority(this, pid, value);
+                Win7::ProcessActions::SetPriority(this, pid, value, started);
                 QTimer::singleShot(300, this, &ProcessesWidget::RefreshNow);
             });
         }
     }
-    menu->addAction(tr("Set &Affinity..."), this, [this, pid, name]() { Win7::ProcessActions::SetAffinity(this, pid, name); })->setEnabled(any);
+    menu->addAction(tr("Set &Affinity..."), this, [this, pid, name, started]() { Win7::ProcessActions::SetAffinity(this, pid, name, started); })->setEnabled(any);
     menu->addSeparator();
     menu->addAction(tr("P&roperties"), this, [pid]() { Win7::ProcessActions::Properties(pid); })->setEnabled(any);
     const QString service = any ? Win7::ProcessActions::ServiceOf(pid) : QString();
@@ -1311,7 +1320,7 @@ void ProcessesWidget::endSelectedProcess()
     const QList<OS::Process> selected = this->selectedProcesses();
     if (selected.isEmpty())
         return;
-    if (Win7::ProcessActions::EndProcess(this, selected.first().PID, selected.first().Name))
+    if (Win7::ProcessActions::EndProcess(this, selected.first().PID, selected.first().Name, selected.first().StartTimeTicks))
         QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
 }
 
