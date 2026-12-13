@@ -35,6 +35,7 @@
 #include <QGroupBox>
 #include <QHash>
 #include <QHeaderView>
+#include <QLabel>
 #include <QLocale>
 #include <QTimer>
 #include <QTreeWidget>
@@ -154,6 +155,9 @@ NetworkingPage::NetworkingPage(QWidget *parent) : QWidget(parent)
     SetTabPageMargins(layout, this, 9, 13, 7, 2);
     layout->setSpacing(Scaled(this, 7));
 
+    this->m_empty = new QLabel(tr("No Active Network Adapters Found."), this);
+    this->m_empty->setAlignment(Qt::AlignCenter);
+    layout->addWidget(this->m_empty, 1);
     this->m_graphsHost = new QWidget(this);
     this->m_graphsLayout = new QGridLayout(this->m_graphsHost);
     this->m_graphsLayout->setContentsMargins(0, 0, 0, 0);
@@ -287,10 +291,15 @@ void NetworkingPage::discover()
             wired << name;
     }
 
+    const bool empty = wired.isEmpty() && wireless.isEmpty();
+    this->m_empty->setVisible(empty);
+    this->m_graphsHost->setVisible(!empty);
+    this->m_table->setVisible(!empty);
+
     QStringList current;
     for (const auto &a : this->m_adapters)
         current << a->Interface;
-    if (current == wired + wireless && !this->m_adapters.empty())
+    if (current == wired + wireless)
         return;
 
     // Keep the history of adapters that are still there

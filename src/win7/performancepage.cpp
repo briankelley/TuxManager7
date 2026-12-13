@@ -209,7 +209,12 @@ void PerformancePage::SetActive(bool active)
     // Threads and Processes need a /proc walk; only while the tab is shown
     Metrics::Get()->SetProcessStatsEnabled(active);
     if (active)
+    {
+        // Populate these counters on first display, even with updates paused.
+        if (!Metrics::GetKernel()->ProcessCount())
+            Metrics::GetKernel()->Sample();
         this->OnSample();
+    }
 }
 
 void PerformancePage::SetOneGraphPerCpu(bool perCpu)

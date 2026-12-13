@@ -42,7 +42,8 @@ void Kernel::sampleProcessStats()
         // Each thread appears as a subdirectory entry under /proc/<pid>/task/
         const QDir taskDir(QString("/proc/%1/task").arg(entry));
         // count() includes "." and ".." so subtract 2
-        threads += static_cast<int>(taskDir.count()) - 2;
+        // A process can exit between the two directory reads.
+        threads += qMax(0, static_cast<int>(taskDir.count()) - 2);
     }
     this->m_processCount = procs;
     this->m_threadCount  = qMax(0, threads);

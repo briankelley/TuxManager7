@@ -50,15 +50,15 @@ screenshots in the README are of TuxManager7 itself.
   its own window [F1].
 - Applications menu on a task: Switch To, Bring To Front, Minimize, Maximize,
   End Task, Create Dump File, Go To Process [ITE][VO]. Tile and Cascade apply
-  to several selected tasks [VO]. TuxManager7 leaves out Create Dump File.
+  to several selected tasks [VO]. This fork uses GDB to create an ELF core file.
 - Processes: default columns Image Name, User Name, CPU, Memory (Private
   Working Set), Description [BC][LAB][F2], sorted by Image Name. Buttons "Show
   processes from all users" with the UAC shield [M1][F2] and End Process [M3].
 - Process menu: Open File Location, End Process, End Process Tree, Debug, UAC
   Virtualization, Create Dump File, Set Priority, Set Affinity..., Properties,
   Go to Service(s) [DE][OS][MSQ3]. Priorities Realtime, High, AboveNormal,
-  Normal, BelowNormal, Low [SY][TRP]. TuxManager7 leaves out Debug, UAC
-  Virtualization and Create Dump File, which have no Linux counterpart.
+  Normal, BelowNormal, Low [SY][TRP]. This fork offers Debug and Create Dump File via GDB.
+  UAC virtualization has no Linux counterpart.
 - Select Columns dialog: title "Select Process Page Columns" [LAB][SH][DL],
   text "Select the columns that will appear on the Process page of the Task
   Manager." [NV][WPO].

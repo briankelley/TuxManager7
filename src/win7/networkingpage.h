@@ -29,6 +29,7 @@
 #include <memory>
 #include <vector>
 
+class QLabel;
 class QGridLayout;
 class QGroupBox;
 class QTimer;
@@ -96,6 +97,7 @@ namespace Win7
             void updateTimer();
 
             std::vector<std::unique_ptr<Adapter>> m_adapters;
+            QLabel       *m_empty;
             QWidget      *m_graphsHost;
             QGridLayout  *m_graphsLayout;
             QTreeWidget  *m_table;

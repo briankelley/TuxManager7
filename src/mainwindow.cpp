@@ -48,7 +48,6 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -101,6 +100,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     // All six tabs stay visible, as on Windows 7: the window is never
     // narrower than the tab row
     this->m_tabs->setUsesScrollButtons(false);
+    // The classic strip has short, tightly spaced tabs. Leave the desktop
+    // font size and palette alone, including under high DPI and dark themes.
+    this->m_tabs->tabBar()->setStyleSheet(QStringLiteral(
+        "QTabBar::tab { padding: 2px 6px; border: 1px solid palette(mid);"
+        " background: palette(button); margin-top: 2px; }"
+        "QTabBar::tab:selected { background: palette(base); margin-top: 0;"
+        " border-bottom-color: palette(base); }"
+        "QTabBar::tab:hover:!selected { background: palette(light); }"));
     this->m_applications = new Win7::ApplicationsPage(this->m_tabs);
     this->m_applications->SetOwnWindowCaption(this->windowTitle());
     this->m_processes = new ProcessesWidget(this->m_processRefreshService, this->m_tabs);
@@ -319,12 +326,6 @@ void MainWindow::createMenus()
     this->m_switchLayout->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
     this->addAction(this->m_switchLayout);
     connect(this->m_switchLayout, &QAction::triggered, this, [this]() { this->setLayoutMode(!this->m_win11); });
-    auto *layoutButton = new QToolButton(bar);
-    layoutButton->setDefaultAction(this->m_switchLayout);
-    layoutButton->setAutoRaise(true);
-    layoutButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    layoutButton->setFocusPolicy(Qt::NoFocus);
-    bar->setCornerWidget(layoutButton, Qt::TopRightCorner);
 
     // Only on the Applications tab, as in Windows
     this->m_windowsMenu = bar->addMenu(tr("&Windows"));
