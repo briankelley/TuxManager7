@@ -75,7 +75,8 @@ namespace Win7
             QString selectedUuid() const;
             void endTask();
             void switchTo();
-            void goToProcess();
+            void queryProcess(bool dump);
+            void handleProcess(pid_t pid);
             void contextMenu(const QPoint &pos);
             void updateButtons();
 
@@ -91,6 +92,7 @@ namespace Win7
             QString         m_ownCaption;
             ViewMode        m_viewMode { Details };
             bool            m_active { false };
+            bool            m_dumpRequested { false };
     };
 }
 

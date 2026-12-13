@@ -28,12 +28,13 @@
 
 namespace Win7
 {
-    //! One top level window as KWin reports it.
+    //! One top-level desktop window.
     struct WindowEntry
     {
-        QString Uuid;      ///< KWin internal window id, e.g. {0c2c...}
+        QString Uuid;      ///< KWin UUID or X11 window and owner key
         QString Caption;   ///< Window title
         QIcon   Icon;
+        bool    Responding { true };
     };
 
     //! Lists and controls the windows of a KDE Plasma session through the

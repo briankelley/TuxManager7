@@ -18,7 +18,8 @@
  */
 
 #include "applicationspage.h"
-#include "kwinwindows.h"
+#include "desktopwindows.h"
+#include "processactions.h"
 #include "win7views.h"
 #include "../configuration.h"
 
@@ -28,6 +29,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QTreeWidget>
@@ -78,7 +80,7 @@ ApplicationsPage::ApplicationsPage(QWidget *parent) : QWidget(parent)
     this->m_icons->setResizeMode(QListView::Adjust);
     this->m_icons->setMovement(QListView::Static);
 
-    this->m_unavailable = new QLabel(tr("The list of open windows needs KDE Plasma (KWin)."), this->m_stack);
+    this->m_unavailable = new QLabel(tr("The list of open windows needs KDE Plasma (KWin) or a supported X11 window manager."), this->m_stack);
     this->m_unavailable->setAlignment(Qt::AlignCenter);
     this->m_unavailable->setWordWrap(true);
 
@@ -101,6 +103,9 @@ ApplicationsPage::ApplicationsPage(QWidget *parent) : QWidget(parent)
     this->m_timer = new QTimer(this);
     this->m_timer->setInterval(1000);
     connect(this->m_timer, &QTimer::timeout, this, [this]() { if (!CFG->RefreshPaused) this->RefreshNow(); });
+    auto *endTaskShortcut = new QShortcut(QKeySequence::Delete, this);
+    endTaskShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(endTaskShortcut, &QShortcut::activated, this, &ApplicationsPage::endTask);
     connect(this->m_endTask, &QPushButton::clicked, this, &ApplicationsPage::endTask);
     connect(this->m_switchTo, &QPushButton::clicked, this, &ApplicationsPage::switchTo);
     connect(this->m_newTask, &QPushButton::clicked, this, &ApplicationsPage::newTaskRequested);
@@ -117,7 +122,7 @@ ApplicationsPage::ApplicationsPage(QWidget *parent) : QWidget(parent)
         if (uuid != this->m_pendingProcessQuery)
             return;
         this->m_pendingProcessQuery.clear();
-        emit this->goToProcessRequested(static_cast<pid_t>(pid));
+        this->handleProcess(static_cast<pid_t>(pid));
     });
 
     this->SetViewMode(Details);
@@ -146,6 +151,7 @@ void ApplicationsPage::SetInterval(int ms)
 
 void ApplicationsPage::SetViewMode(ViewMode mode)
 {
+    const QStringList selected = this->selectedUuids();
     this->m_viewMode = mode;
     if (mode == Details)
     {
@@ -162,12 +168,28 @@ void ApplicationsPage::SetViewMode(ViewMode mode)
         this->m_stack->setCurrentWidget(this->m_icons);
     }
     this->RefreshNow();
+    if (mode == Details)
+    {
+        for (int i = 0; i < this->m_details->topLevelItemCount(); ++i)
+        {
+            auto *item = this->m_details->topLevelItem(i);
+            item->setSelected(selected.contains(item->data(0, UuidRole).toString()));
+        }
+    } else
+    {
+        for (int i = 0; i < this->m_icons->count(); ++i)
+        {
+            auto *item = this->m_icons->item(i);
+            item->setSelected(selected.contains(item->data(UuidRole).toString()));
+        }
+    }
     emit this->viewModeChanged(mode);
 }
 
 void ApplicationsPage::RefreshNow()
 {
-    if (!KWinWindows::Available())
+    QList<WindowEntry> windows;
+    if (!DesktopWindows::List(windows))
     {
         this->m_stack->setCurrentWidget(this->m_unavailable);
         this->updateButtons();
@@ -176,14 +198,15 @@ void ApplicationsPage::RefreshNow()
     if (this->m_stack->currentWidget() == this->m_unavailable)
         this->m_stack->setCurrentWidget(this->m_viewMode == Details ? static_cast<QWidget *>(this->m_details) : this->m_icons);
 
-    const QString selected = this->selectedUuid();
-    QList<WindowEntry> windows = KWinWindows::List();
+    const QStringList selected = this->selectedUuids();
     if (!this->m_ownCaption.isEmpty())
-        windows.removeIf([this](const WindowEntry &w) { return w.Caption == this->m_ownCaption; });
-    // Status is "Running" for every window: both columns order by the title
+        windows.removeIf([this](const WindowEntry &w) { return !w.Uuid.startsWith(QLatin1String("x11:")) && w.Caption == this->m_ownCaption; });
+    const bool byStatus = this->m_details->header()->sortIndicatorSection() == 1;
     const bool descending = this->m_details->header()->sortIndicatorOrder() == Qt::DescendingOrder;
-    std::stable_sort(windows.begin(), windows.end(), [descending](const WindowEntry &a, const WindowEntry &b)
+    std::stable_sort(windows.begin(), windows.end(), [descending, byStatus](const WindowEntry &a, const WindowEntry &b)
     {
+        if (byStatus && a.Responding != b.Responding)
+            return descending ? a.Responding : b.Responding;
         const int order = QString::localeAwareCompare(a.Caption, b.Caption);
         return descending ? order > 0 : order < 0;
     });
@@ -203,11 +226,11 @@ void ApplicationsPage::RefreshNow()
             {
                 item->setData(0, UuidRole, w.Uuid);
                 item->setIcon(0, w.Icon);
-                item->setSelected(w.Uuid == selected);
+                item->setSelected(selected.contains(w.Uuid));
             }
             if (item->text(0) != w.Caption)
                 item->setText(0, w.Caption);
-            item->setText(1, tr("Running"));
+            item->setText(1, w.Responding ? tr("Running") : tr("Not Responding"));
         }
     } else
     {
@@ -226,7 +249,7 @@ void ApplicationsPage::RefreshNow()
             {
                 item->setData(UuidRole, w.Uuid);
                 item->setIcon(w.Icon);
-                item->setSelected(w.Uuid == selected);
+                item->setSelected(selected.contains(w.Uuid));
             }
             if (item->text() != w.Caption)
                 item->setText(w.Caption);
@@ -270,23 +293,39 @@ void ApplicationsPage::updateButtons()
 
 void ApplicationsPage::endTask()
 {
-    for (const QString &uuid : this->selectedUuids())
-        KWinWindows::Close(uuid);
+    DesktopWindows::Run(DesktopWindows::Close, this->selectedUuids());
     QTimer::singleShot(400, this, &ApplicationsPage::RefreshNow);
 }
 
-void ApplicationsPage::TileHorizontally() { KWinWindows::TileHorizontally(this->selectedUuids()); }
-void ApplicationsPage::TileVertically()   { KWinWindows::TileVertically(this->selectedUuids()); }
-void ApplicationsPage::Minimize()         { KWinWindows::Minimize(this->selectedUuids()); }
-void ApplicationsPage::Maximize()         { KWinWindows::Maximize(this->selectedUuids()); }
-void ApplicationsPage::Cascade()          { KWinWindows::Cascade(this->selectedUuids()); }
-void ApplicationsPage::BringToFront()     { KWinWindows::BringToFront(this->selectedUuids()); }
+void ApplicationsPage::TileHorizontally() { DesktopWindows::Run(DesktopWindows::TileHorizontal, this->selectedUuids()); }
+void ApplicationsPage::TileVertically()   { DesktopWindows::Run(DesktopWindows::TileVertical, this->selectedUuids()); }
+void ApplicationsPage::Minimize()         { DesktopWindows::Run(DesktopWindows::Minimize, this->selectedUuids()); }
+void ApplicationsPage::Maximize()         { DesktopWindows::Run(DesktopWindows::Maximize, this->selectedUuids()); }
+void ApplicationsPage::Cascade()          { DesktopWindows::Run(DesktopWindows::Cascade, this->selectedUuids()); }
+void ApplicationsPage::BringToFront()     { DesktopWindows::Run(DesktopWindows::Front, this->selectedUuids()); }
 
-void ApplicationsPage::goToProcess()
+void ApplicationsPage::handleProcess(pid_t pid)
 {
+    if (this->m_dumpRequested)
+        ProcessActions::CreateDump(this, pid);
+    else
+        emit this->goToProcessRequested(pid);
+}
+
+void ApplicationsPage::queryProcess(bool dump)
+{
+    this->m_pendingProcessQuery.clear();
+    this->m_dumpRequested = dump;
     QString uuid = this->selectedUuid();
     if (uuid.isEmpty())
         return;
+    if (uuid.startsWith(QLatin1String("x11:")))
+    {
+        const auto pid = DesktopWindows::ProcessId(uuid);
+        if (pid > 0)
+            this->handleProcess(static_cast<pid_t>(pid));
+        return;
+    }
     uuid.remove(QLatin1Char('{')).remove(QLatin1Char('}'));
     this->m_pendingProcessQuery = uuid.toLower();
     KWinWindows::QueryProcess(uuid);
@@ -297,7 +336,7 @@ void ApplicationsPage::switchTo()
     const QString uuid = this->selectedUuid();
     if (uuid.isEmpty())
         return;
-    KWinWindows::Activate(uuid);
+    DesktopWindows::Run(DesktopWindows::Activate, { uuid });
     emit this->switchedTo();
 }
 
@@ -340,18 +379,16 @@ void ApplicationsPage::contextMenu(const QPoint &pos)
     menu.setDefaultAction(switchAct);
     menu.addAction(tr("&Bring To Front"), this, &ApplicationsPage::BringToFront);
     menu.addSeparator();
-    if (selected > 1)
-    {
-        menu.addAction(tr("Tile &Horizontally"), this, &ApplicationsPage::TileHorizontally);
-        menu.addAction(tr("Tile &Vertically"), this, &ApplicationsPage::TileVertically);
-    }
     menu.addAction(tr("&Minimize"), this, &ApplicationsPage::Minimize);
     menu.addAction(tr("Ma&ximize"), this, &ApplicationsPage::Maximize);
-    if (selected > 1)
-        menu.addAction(tr("&Cascade"), this, &ApplicationsPage::Cascade);
+    menu.addAction(tr("&Cascade"), this, &ApplicationsPage::Cascade)->setEnabled(selected > 1);
+    menu.addAction(tr("Tile &Horizontally"), this, &ApplicationsPage::TileHorizontally)->setEnabled(selected > 1);
+    menu.addAction(tr("Tile &Vertically"), this, &ApplicationsPage::TileVertically)->setEnabled(selected > 1);
     menu.addSeparator();
     menu.addAction(tr("&End Task"), this, &ApplicationsPage::endTask);
-    QAction *goTo = menu.addAction(tr("&Go To Process"), this, &ApplicationsPage::goToProcess);
-    goTo->setEnabled(selected == 1);
+    const bool hasProcess = selected == 1 && (!this->selectedUuid().startsWith(QLatin1String("x11:"))
+                                              || DesktopWindows::ProcessId(this->selectedUuid()) > 0);
+    menu.addAction(tr("Create Dump &File"), this, [this]() { this->queryProcess(true); })->setEnabled(hasProcess);
+    menu.addAction(tr("&Go To Process"), this, [this]() { this->queryProcess(false); })->setEnabled(hasProcess);
     menu.exec(globalPos);
 }
